@@ -1,0 +1,136 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Servo.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+Servo gateServo;
+
+// 핀 번호 정의
+const int buttonPin = 2;
+const int trigPin = 9;
+const int echoPin = 8;
+const int servoPin = 10;
+const int greenLed = 11;
+const int redLed = 12;
+const int buzzerPin = 7;
+const int manualPin = A0; 
+
+// [SG90 방향 반전 및 각도 설정]
+// 설치 방향에 맞춰 이 두 숫자를 조절하여 수평/수직을 맞추세요.
+const int OPEN_ANGLE = 10;   // [반전됨] 평소 내려가 있는 상태
+const int CLOSE_ANGLE = 110; // [반전됨] 차단 시 위로 올라온 상태
+
+// 스크롤 설정
+String message = "Hello, Please Wait...      "; 
+int scrollPos = 0;
+unsigned long lastScrollTime = 0;
+const int scrollSpeed = 300; 
+
+void setup() {
+  pinMode(buttonPin, INPUT_PULLUP);
+  pinMode(trigPin, OUTPUT);
+  pinMode(echoPin, INPUT);
+  pinMode(redLed, OUTPUT);
+  pinMode(greenLed, OUTPUT);
+  pinMode(buzzerPin, OUTPUT);
+  
+  gateServo.attach(servoPin);
+  gateServo.write(OPEN_ANGLE); // 평상시 각도로 시작
+  
+  lcd.init();
+  lcd.backlight();
+}
+
+void loop() {
+  int manualVal = analogRead(manualPin);
+  
+  // 1. 수동 모드 체크 (가변저항)
+  if (manualVal > 800) {
+    gateServo.write(OPEN_ANGLE); 
+    digitalWrite(greenLed, HIGH); 
+    digitalWrite(redLed, LOW);
+    noTone(buzzerPin);
+    displayFixed("MANUAL MODE", "GATE OPENED");
+    delay(100);
+    return;
+  }
+
+  long distance = getDistance();
+
+  // 2. 버튼 클릭 시 (정상 승인)
+  if (digitalRead(buttonPin) == LOW) {
+    tone(buzzerPin, 1000, 200); // 삑!
+    digitalWrite(greenLed, HIGH);
+    digitalWrite(redLed, LOW);
+    displayFixed("Pass OK!", "Welcome");
+    delay(3000); 
+    digitalWrite(greenLed, LOW);
+    lcd.clear();
+  }
+
+  // 3. 비정상 진입 감지 (무단 침입)
+  else if (distance > 0 && distance < 15) {
+    gateServo.write(CLOSE_ANGLE); // 서보모터 작동 (올라가서 막음)
+    digitalWrite(redLed, HIGH); 
+    digitalWrite(greenLed, LOW);
+    displayFixed("!!!STOP!!!", "Tag Your Card");
+
+    // 사람이 비킬 때까지 "삐~~~" 지속음
+    while(getDistance() < 15) {
+      if(analogRead(manualPin) > 800) break; 
+      tone(buzzerPin, 500); 
+      delay(100);
+    }
+    
+    noTone(buzzerPin);
+    delay(1000);                
+    gateServo.write(OPEN_ANGLE); // 다시 내려감
+    digitalWrite(redLed, LOW);
+    lcd.clear();
+  }
+
+  // 4. 평상시 상태 (왼쪽 스크롤)
+  else {
+    digitalWrite(greenLed, LOW);
+    handleLeftScroll();
+  }
+}
+
+// 왼쪽 스크롤 구현
+void handleLeftScroll() {
+  if (millis() - lastScrollTime > scrollSpeed) {
+    lcd.setCursor(0, 0);
+    lcd.print("--- Subway ---");
+    lcd.setCursor(0, 1);
+    String toShow = "";
+    for (int i = 0; i < 16; i++) {
+      int charIdx = (scrollPos + i) % message.length();
+      toShow += message[charIdx];
+    }
+    lcd.print(toShow);
+    scrollPos++;
+    if (scrollPos >= message.length()) scrollPos = 0;
+    lastScrollTime = millis();
+  }
+}
+
+// 초음파 거리 측정
+long getDistance() {
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+  long duration = pulseIn(echoPin, HIGH, 20000); 
+  if (duration == 0) return 999;
+  return duration * 0.034 / 2;
+}
+
+// LCD 고정 메시지
+void displayFixed(String l1, String l2) {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(l1);
+  lcd.setCursor(0, 1);
+  lcd.print(l2);
+}
